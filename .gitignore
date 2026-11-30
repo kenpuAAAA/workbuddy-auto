@@ -1,0 +1,7 @@
+# 任何可能的凭据都不入库
+*.info
+*.token
+*.env
+.env
+__pycache__/
+*.pyc
