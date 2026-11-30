@@ -1,0 +1,56 @@
+name: Buddy 加油站每日自动化
+
+# 每天北京时间 11:00 跑一次（UTC 03:00）；GitHub cron 使用 UTC。
+# 另保留手动触发，便于刚配置完 Secret 时立即验证一次。
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:   # 允许手动触发验证
+
+permissions:
+  contents: read
+
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      # 解释器路径不写死版本号，用 command -v 动态取系统自带的 python3
+      - name: 解析 Python 解释器
+        id: py
+        shell: bash
+        run: |
+          PY="$(command -v python3 || command -v python)"
+          if [ -z "$PY" ]; then
+            echo "::error::未找到 python3/python 解释器"
+            exit 1
+          fi
+          echo "path=$PY" >> "$GITHUB_OUTPUT"
+          echo "使用解释器: $PY"
+          "$PY" --version
+
+      - name: 运行签到与派猫
+        id: run
+        shell: bash
+        env:
+          WB_ACCESS_TOKEN: ${{ secrets.WB_ACCESS_TOKEN }}
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          WB_RESULT_FILE: ${{ runner.temp }}/result.md
+        run: |
+          set +e
+          PY="${{ steps.py.outputs.path }}"
+          "$PY" wb_auto.py
+          CODE=$?
+          echo "exit_code=$CODE" >> "$GITHUB_OUTPUT"
+          if [ -f "$WB_RESULT_FILE" ]; then
+            cat "$WB_RESULT_FILE" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # 脚本已把「签到成功即整体成功」写进 overall_ok；这里只对未完成项告警，
+          # 不因猫猫失败让整个 job 变红（结论以飞书卡片为准）。
+          if [ "$CODE" -ne 0 ]; then
+            echo "::warning::本次签到未达成，详见上方日志与飞书卡片"
+          fi
+          exit 0
