@@ -295,8 +295,22 @@ def run_buddy(headers, endpoint):
 
 # ---------------------------------------------------------------- 飞书
 
-def push_feishu(webhook, title, checkin_line, buddy_line, overall_ok):
-    """推送交互式卡片；签到与猫猫分区块。返回 (ok, reason)。"""
+def _feishu_sign(secret, timestamp):
+    """飞书自定义机器人签名校验：HMAC-SHA256(timestamp + 换行 + secret)。"""
+    import base64
+    import hashlib
+    import hmac
+    string_to_sign = "%s\n%s" % (timestamp, secret)
+    digest = hmac.new(string_to_sign.encode("utf-8"), digestmod=hashlib.sha256).digest()
+    return base64.b64encode(digest).decode("utf-8")
+
+
+def push_feishu(webhook, title, checkin_line, buddy_line, overall_ok, sign_secret=None):
+    """推送交互式卡片；签到与猫猫分区块。返回 (ok, reason)。
+
+    sign_secret 非空则按飞书签名校验规则加签（timestamp + sign 写入 payload）；
+    为空则走无校验机器人，两种模式兼容。
+    """
     import time
     color = "green" if overall_ok else "red"
     lines = [
@@ -317,6 +331,11 @@ def push_feishu(webhook, title, checkin_line, buddy_line, overall_ok):
             "elements": [{"tag": "div", "text": {"tag": "lark_md", "content": "\n".join(lines)}}],
         },
     }
+    if sign_secret:
+        ts = str(int(time.time()))
+        payload["timestamp"] = ts
+        payload["sign"] = _feishu_sign(sign_secret, ts)
+        log("  [飞书] 已启用签名校验")
     data = json.dumps(payload).encode("utf-8")
     attempt = 0
     while True:
@@ -353,6 +372,7 @@ def main():
     token = (os.environ.get("WB_ACCESS_TOKEN")
              or (sys.argv[1] if len(sys.argv) > 1 else None))
     webhook = os.environ.get("FEISHU_WEBHOOK")
+    sign_secret = os.environ.get("FEISHU_SIGN_SECRET")
     endpoint = os.environ.get("WB_ENDPOINT") or DEFAULT_ENDPOINT
 
     if not token:
@@ -388,7 +408,8 @@ def main():
 
     push_ok, push_reason = None, "未配置 FEISHU_WEBHOOK，本次不推送"
     if webhook:
-        push_ok, push_reason = push_feishu(webhook, "每日自动化", checkin_line, buddy_line, overall_ok)
+        push_ok, push_reason = push_feishu(webhook, "每日自动化", checkin_line, buddy_line,
+                                           overall_ok, sign_secret)
 
     result = {
         "checkin": dict(ok=checkin_ok, **checkin),
