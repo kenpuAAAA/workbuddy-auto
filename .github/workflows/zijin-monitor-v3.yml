@@ -1,0 +1,79 @@
+name: 紫金矿业 A股买卖监控 V3
+
+# key 直接写在 workflow 里，不依赖 GitHub Secrets（排查 Secret 读不到的问题）。
+# 盘中每 5 分钟扫描；命中信号推微信；收盘 15:05 推播报；手动触发强制播报。
+on:
+  schedule:
+    - cron: '30,35,40,45,50,55 1 * * 1-5'   # 北京 09:30-09:55
+    - cron: '0,5,10,15,20,25,30 2 * * 1-5'  # 北京 10:00-10:30
+    - cron: '35,40,45,50,55 2 * * 1-5'      # 北京 10:35-10:55
+    - cron: '0,5,10,15,20,25 3 * * 1-5'     # 北京 11:00-11:25
+    - cron: '0,5,10,15,20,25,30 5 * * 1-5'  # 北京 13:00-13:30
+    - cron: '35,40,45,50,55 5 * * 1-5'      # 北京 13:35-13:55
+    - cron: '0,5,10,15,20,25,30 6 * * 1-5'  # 北京 14:00-14:30
+    - cron: '35,40,45,50,55,59 6 * * 1-5'   # 北京 14:35-14:59
+    - cron: '5 7 * * 1-5'                    # 北京 15:05 收盘播报
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 解析 Python 解释器
+        id: py
+        shell: bash
+        run: |
+          PY="$(command -v python3 || command -v python)"
+          if [ -z "$PY" ]; then
+            echo "::error::未找到 python3/python"
+            exit 1
+          fi
+          echo "path=$PY" >> "$GITHUB_OUTPUT"
+          "$PY" --version
+
+      - name: 运行监控
+        id: run
+        shell: bash
+        env:
+          # Server酱 sendkey 直接写入，绕过 Secret 读取问题
+          WECHAT_SERVERCHAN_KEY: SCT487507TvxuMiM5AVk5x55OWSTpJTlbQ
+          ZIJIN_STATE_FILE: zijin_state_v3.json
+          ZIJIN_RESULT_FILE: ${{ runner.temp }}/zijin_result.json
+        run: |
+          set +e
+          PY="${{ steps.py.outputs.path }}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            "$PY" zijin_monitor_v2.py --force --mode review
+          elif [ "$(date -u +%H%M)" = "0705" ] || [ "$(date -u +%H%M)" = "0706" ] || [ "$(date -u +%H%M)" = "0707" ]; then
+            "$PY" zijin_monitor_v2.py --force --mode review
+          else
+            "$PY" zijin_monitor_v2.py
+          fi
+          CODE=$?
+          echo "exit_code=$CODE" >> "$GITHUB_OUTPUT"
+          if [ -f "$ZIJIN_RESULT_FILE" ]; then
+            cat "$ZIJIN_RESULT_FILE" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit 0
+
+      - name: 持久化状态
+        shell: bash
+        run: |
+          if [ -f zijin_state_v3.json ]; then
+            git config user.name "zijin-monitor[bot]"
+            git config user.email "zijin-monitor@users.noreply.github.com"
+            git add zijin_state_v3.json
+            if ! git diff --cached --quiet; then
+              git commit -m "chore: update zijin v3 state [skip ci]"
+              git push
+            else
+              echo "状态无变化，跳过提交"
+            fi
+          fi
