@@ -1,5 +1,7 @@
 {
-  "last_signals": {},
+  "last_signals": {
+    "vol_ratio": "2026-12-08T10:38:27.026468+08:00"
+  },
   "trailing": {
     "active": false,
     "peak": null
